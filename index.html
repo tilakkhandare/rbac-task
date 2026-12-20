@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>RBAC User & Admin Demo</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 780px; margin: 2rem auto; padding: 0 1rem; }
+    .row { display: flex; gap: .5rem; margin-bottom: .75rem; flex-wrap: wrap; }
+    input, button, select { padding: .5rem .75rem; }
+    table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
+    th, td { border: 1px solid #ddd; padding: .5rem; text-align: left; }
+    #admin-panel { display: none; margin-top: 1.5rem; padding: 1rem; border: 1px solid #4f46e5; border-radius: 8px; }
+    .status { color: #b91c1c; min-height: 1.2rem; }
+  </style>
+</head>
+<body>
+  <h2>Role-Based Access Control Demo</h2>
+
+  <div class="row">
+    <input id="email" type="email" placeholder="Email" value="admin@example.com" />
+    <input id="password" type="password" placeholder="Password" value="Admin@123" />
+    <button onclick="login()">Login</button>
+    <button onclick="registerUser()">Register (user)</button>
+    <button onclick="logout()">Logout</button>
+  </div>
+
+  <p id="session-info">Not logged in.</p>
+  <p class="status" id="status"></p>
+
+  <section id="admin-panel">
+    <h3>Admin Panel — All Users</h3>
+    <table>
+      <thead>
+        <tr><th>ID</th><th>Email</th><th>Role</th><th>Action</th></tr>
+      </thead>
+      <tbody id="users-body"></tbody>
+    </table>
+  </section>
+
+  <script>
+    const TOKEN_KEY = "rbac_token";
+    const getToken = () => localStorage.getItem(TOKEN_KEY);
+    const setStatus = (msg) => { document.getElementById("status").textContent = msg; };
+
+    async function login() {
+      setStatus("");
+      const res = await fetch("/api/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: document.getElementById("email").value,
+          password: document.getElementById("password").value,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) return setStatus(data.error || "Login failed");
+      localStorage.setItem(TOKEN_KEY, data.token);
+      await refreshSession();
+    }
+
+    async function registerUser() {
+      setStatus("");
+      const res = await fetch("/api/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: document.getElementById("email").value,
+          password: document.getElementById("password").value,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) return setStatus(data.error || "Registration failed");
+      localStorage.setItem(TOKEN_KEY, data.token);
+      await refreshSession();
+    }
+
+    function logout() {
+      localStorage.removeItem(TOKEN_KEY);
+      document.getElementById("session-info").textContent = "Not logged in.";
+      document.getElementById("admin-panel").style.display = "none";
+      setStatus("");
+    }
+
+    async function refreshSession() {
+      const token = getToken();
+      if (!token) return logout();
+
+      const res = await fetch("/api/me", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return logout();
+
+      const { user } = await res.json();
+      document.getElementById("session-info").textContent =
+        `Logged in as ${user.email} (role: ${user.role})`;
+
+      const panel = document.getElementById("admin-panel");
+      if (user.role === "admin") {
+        panel.style.display = "block";
+        await loadUsers();
+      } else {
+        panel.style.display = "none";
+      }
+    }
+
+    async function loadUsers() {
+      const res = await fetch("/api/admin/users", {
+        headers: { Authorization: `Bearer ${getToken()}` },
+      });
+      const data = await res.json();
+      if (!res.ok) return setStatus(data.error || "Failed to load users");
+
+      const tbody = document.getElementById("users-body");
+      tbody.innerHTML = data.users.map(u => `
+        <tr>
+          <td>${u.id}</td>
+          <td>${u.email}</td>
+          <td>${u.role}</td>
+          <td>
+            <button onclick="toggleRole(${u.id}, '${u.role === "admin" ? "user" : "admin"}')">
+              Make ${u.role === "admin" ? "user" : "admin"}
+            </button>
+          </td>
+        </tr>
+      `).join("");
+    }
+
+    async function toggleRole(id, role) {
+      const res = await fetch(`/api/admin/users/${id}/role`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${getToken()}`,
+        },
+        body: JSON.stringify({ role }),
+      });
+      const data = await res.json();
+      if (!res.ok) return setStatus(data.error || "Role update failed");
+      await loadUsers();
+    }
+
+    refreshSession();
+  </script>
+</body>
+</html>
